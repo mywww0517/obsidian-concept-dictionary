@@ -1,0 +1,16 @@
+.concept-dictionary-link {
+	color: var(--link-color);
+	text-decoration: underline;
+	text-decoration-color: var(--link-color);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.concept-dictionary-link:hover {
+	color: var(--link-color-hover);
+}
+
+.concept-dictionary-modal .setting-item-control {
+	flex-wrap: wrap;
+}
