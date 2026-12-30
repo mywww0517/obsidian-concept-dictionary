@@ -4,13 +4,17 @@ import {
 	MarkdownView,
 	Modal,
 	Notice,
+	ItemView,
 	Plugin,
 	PluginSettingTab,
 	Setting,
 	TFile,
+	ViewStateResult,
+	WorkspaceLeaf,
 } from "obsidian";
 import { Extension, StateEffect } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
+import { ConceptConflict, conflictMatches, filterConcepts, findConceptConflicts } from "./concept-search";
 
 interface ConceptDictionarySettings {
 	conceptFolder: string;
@@ -35,12 +39,14 @@ const DEFAULT_SETTINGS: ConceptDictionarySettings = {
 
 const CONCEPT_INDEX_CHANGED = StateEffect.define<void>();
 const HOVER_SOURCE = "concept-dictionary";
+const CONCEPT_DICTIONARY_VIEW = "concept-dictionary-view";
 
 export default class ConceptDictionaryPlugin extends Plugin {
 	settings: ConceptDictionarySettings = DEFAULT_SETTINGS;
 	private concepts: ConceptEntry[] = [];
 	private matchMap = new Map<string, ConceptEntry[]>();
 	private refreshTimer: number | undefined;
+	private indexChangeListeners = new Set<() => void>();
 
 	async onload(): Promise<void> {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
@@ -57,7 +63,15 @@ export default class ConceptDictionaryPlugin extends Plugin {
 		});
 
 		this.registerEditorExtension(this.createEditorExtension());
+		this.registerView(CONCEPT_DICTIONARY_VIEW, (leaf) => new ConceptDictionaryView(leaf, this));
 		this.addSettingTab(new ConceptDictionarySettingTab(this.app, this));
+		this.addRibbonIcon("book-open", "Open concept dictionary", () => void this.openConceptDictionary());
+
+		this.addCommand({
+			id: "open-concept-dictionary",
+			name: "Open concept dictionary",
+			callback: () => void this.openConceptDictionary(),
+		});
 
 		this.addCommand({
 			id: "create-concept",
@@ -70,6 +84,7 @@ export default class ConceptDictionaryPlugin extends Plugin {
 			callback: () => {
 				this.rebuildIndex();
 				this.refreshEditors();
+				this.notifyIndexChanged();
 				new Notice(`Indexed ${this.concepts.length} concepts`);
 			},
 		});
@@ -84,6 +99,29 @@ export default class ConceptDictionaryPlugin extends Plugin {
 		await this.saveData(this.settings);
 		this.rebuildIndex();
 		this.refreshEditors();
+		this.notifyIndexChanged();
+	}
+
+	getConcepts(): readonly ConceptEntry[] {
+		return this.concepts;
+	}
+
+	getConceptConflicts(): ConceptConflict<ConceptEntry>[] {
+		return findConceptConflicts(this.concepts);
+	}
+
+	onConceptIndexChange(listener: () => void): () => void {
+		this.indexChangeListeners.add(listener);
+		return () => this.indexChangeListeners.delete(listener);
+	}
+
+	private async openConceptDictionary(): Promise<void> {
+		let leaf = this.app.workspace.getLeavesOfType(CONCEPT_DICTIONARY_VIEW)[0];
+		if (!leaf) {
+			leaf = this.app.workspace.getRightLeaf(false) ?? this.app.workspace.getLeaf("split");
+			await leaf.setViewState({ type: CONCEPT_DICTIONARY_VIEW, active: true });
+		}
+		await this.app.workspace.revealLeaf(leaf);
 	}
 
 	private refreshIndexSoon(): void {
@@ -91,11 +129,18 @@ export default class ConceptDictionaryPlugin extends Plugin {
 		this.refreshTimer = window.setTimeout(() => {
 			this.rebuildIndex();
 			this.refreshEditors();
+			this.notifyIndexChanged();
 		}, 50);
 	}
 
 	onunload(): void {
 		window.clearTimeout(this.refreshTimer);
+		this.indexChangeListeners.clear();
+		this.app.workspace.detachLeavesOfType(CONCEPT_DICTIONARY_VIEW);
+	}
+
+	private notifyIndexChanged(): void {
+		for (const listener of this.indexChangeListeners) listener();
 	}
 
 	private rebuildIndex(): void {
@@ -279,6 +324,124 @@ export default class ConceptDictionaryPlugin extends Plugin {
 		}).catch((error: unknown) => {
 			new Notice(`Could not create concept: ${String(error)}`);
 		});
+	}
+}
+
+class ConceptDictionaryView extends ItemView {
+	private query = "";
+	private conflictsOnly = false;
+	private searchInput?: HTMLInputElement;
+	private conflictCheckbox?: HTMLInputElement;
+	private resultsEl?: HTMLElement;
+	private unsubscribe?: () => void;
+
+	constructor(leaf: WorkspaceLeaf, private plugin: ConceptDictionaryPlugin) {
+		super(leaf);
+		this.navigation = false;
+	}
+
+	getViewType(): string {
+		return CONCEPT_DICTIONARY_VIEW;
+	}
+
+	getDisplayText(): string {
+		return "Concept dictionary";
+	}
+
+	getIcon(): string {
+		return "book-open";
+	}
+
+	getState(): Record<string, unknown> {
+		return { query: this.query, conflictsOnly: this.conflictsOnly };
+	}
+
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		if (state && typeof state === "object") {
+			const saved = state as Record<string, unknown>;
+			this.query = typeof saved.query === "string" ? saved.query : "";
+			this.conflictsOnly = saved.conflictsOnly === true;
+		}
+		if (this.searchInput) this.searchInput.value = this.query;
+		if (this.conflictCheckbox) this.conflictCheckbox.checked = this.conflictsOnly;
+		this.renderResults();
+		await super.setState(state, result);
+	}
+
+	async onOpen(): Promise<void> {
+		this.contentEl.empty();
+		this.contentEl.addClass("concept-dictionary-panel");
+		const controls = this.contentEl.createDiv({ cls: "concept-dictionary-controls" });
+		const searchLabel = controls.createEl("label");
+		searchLabel.createSpan({ text: "Search concepts" });
+		this.searchInput = searchLabel.createEl("input", { type: "search", placeholder: "Name, alias, or summary" });
+		this.searchInput.value = this.query;
+		this.searchInput.addEventListener("input", () => {
+			this.query = this.searchInput?.value ?? "";
+			this.renderResults();
+			this.app.workspace.requestSaveLayout();
+		});
+		const createButton = controls.createEl("button", { text: "Create concept" });
+		createButton.addEventListener("click", () => new CreateConceptModal(this.app, this.plugin).open());
+		const conflictLabel = controls.createEl("label", { cls: "concept-dictionary-conflict-toggle" });
+		this.conflictCheckbox = conflictLabel.createEl("input", { type: "checkbox" });
+		this.conflictCheckbox.checked = this.conflictsOnly;
+		conflictLabel.createSpan({ text: "Conflicts only" });
+		this.conflictCheckbox.addEventListener("change", () => {
+			this.conflictsOnly = this.conflictCheckbox?.checked ?? false;
+			this.renderResults();
+			this.app.workspace.requestSaveLayout();
+		});
+		this.resultsEl = this.contentEl.createDiv({ cls: "concept-dictionary-results" });
+		this.unsubscribe?.();
+		this.unsubscribe = this.plugin.onConceptIndexChange(() => this.renderResults());
+		this.renderResults();
+	}
+
+	async onClose(): Promise<void> {
+		this.unsubscribe?.();
+		this.unsubscribe = undefined;
+		this.contentEl.empty();
+		this.resultsEl = undefined;
+		this.searchInput = undefined;
+		this.conflictCheckbox = undefined;
+	}
+
+	private renderResults(): void {
+		const results = this.resultsEl;
+		if (!results) return;
+		results.empty();
+		if (this.conflictsOnly) {
+			const conflicts = this.plugin.getConceptConflicts().filter((conflict) => conflictMatches(conflict, this.query));
+			if (conflicts.length === 0) {
+				results.createEl("p", { text: "No matching conflicts.", cls: "concept-dictionary-empty" });
+			}
+			for (const conflict of conflicts) {
+				const group = results.createEl("section", { cls: "concept-dictionary-conflict" });
+				group.createEl("h3", { text: conflict.term });
+				for (const concept of filterConcepts(conflict.concepts, "")) this.renderConcept(group, concept, true);
+			}
+			return;
+		}
+		const allConcepts = this.plugin.getConcepts();
+		const concepts = filterConcepts(allConcepts, this.query);
+		if (concepts.length === 0) {
+			results.createEl("p", { text: allConcepts.length === 0 ? "No concepts yet. Create a concept to get started." : "No matching concepts.", cls: "concept-dictionary-empty" });
+		}
+		const nameCounts = new Map<string, number>();
+		for (const concept of allConcepts) {
+			const key = concept.name.toLocaleLowerCase();
+			nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+		}
+		for (const concept of concepts) this.renderConcept(results, concept, (nameCounts.get(concept.name.toLocaleLowerCase()) ?? 0) > 1);
+	}
+
+	private renderConcept(parent: HTMLElement, concept: ConceptEntry, showPath: boolean): void {
+		const button = parent.createEl("button", { cls: "concept-dictionary-entry" });
+		button.createSpan({ text: concept.name, cls: "concept-dictionary-entry-name" });
+		if (concept.summary) button.createSpan({ text: concept.summary, cls: "concept-dictionary-entry-summary" });
+		if (showPath) button.createSpan({ text: concept.file.path, cls: "concept-dictionary-entry-path" });
+		button.addEventListener("click", () => this.plugin.openConcept(concept.file));
 	}
 }
 

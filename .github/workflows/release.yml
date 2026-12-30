@@ -18,6 +18,23 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check types and tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build plugin
+        run: npm run build
+
       - name: Determine release tag
         id: version
         shell: bash
@@ -48,6 +65,14 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Concept Dictionary ${{ steps.version.outputs.tag }}
           generate_release_notes: true
+          body: |
+            Adds a concept dictionary sidebar with name, alias and summary search, a create-concept shortcut, and conflict groups for ambiguous terms.
+
+            新增概念词典侧边栏，支持名称、别名和摘要搜索、创建概念入口，以及名称和别名冲突查看。
+
+            Automated search/conflict tests, type checking, and production build pass. In-app Obsidian interaction testing remains manual.
+
+            搜索与冲突自动化测试、类型检查及生产构建通过。Obsidian 内的交互仍需手动验收。
           files: |
             manifest.json
             main.js

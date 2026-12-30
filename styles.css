@@ -14,3 +14,69 @@
 .concept-dictionary-modal .setting-item-control {
 	flex-wrap: wrap;
 }
+
+.concept-dictionary-panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-3);
+	padding: var(--size-4-3);
+}
+
+.concept-dictionary-controls {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+}
+
+.concept-dictionary-controls label {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+	font-size: var(--font-ui-small);
+}
+
+.concept-dictionary-controls input[type="search"] {
+	width: 100%;
+}
+
+.concept-dictionary-controls .concept-dictionary-conflict-toggle {
+	flex-direction: row;
+	align-items: center;
+}
+
+.concept-dictionary-results {
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.concept-dictionary-entry {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: var(--size-4-1);
+	width: 100%;
+	height: auto;
+	padding: var(--size-4-2);
+	margin-bottom: var(--size-4-2);
+	text-align: start;
+	white-space: normal;
+	overflow-wrap: anywhere;
+	color: var(--text-normal);
+	background: var(--background-secondary);
+}
+
+.concept-dictionary-entry-name {
+	font-weight: var(--font-semibold);
+}
+
+.concept-dictionary-entry-summary,
+.concept-dictionary-entry-path,
+.concept-dictionary-empty {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.concept-dictionary-conflict h3 {
+	font-size: var(--font-ui-medium);
+	overflow-wrap: anywhere;
+}
