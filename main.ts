@@ -1,6 +1,5 @@
 import {
 	App,
-	Editor,
 	MarkdownPostProcessorContext,
 	MarkdownView,
 	Modal,
@@ -242,8 +241,6 @@ export default class ConceptDictionaryPlugin extends Plugin {
 			const view = leaf.view;
 			if (view instanceof MarkdownView) {
 				view.previewMode.rerender(true);
-			}
-			if (view instanceof MarkdownView && view.editor instanceof Editor) {
 				const editorView = (view.editor as unknown as { cm?: EditorView }).cm;
 				editorView?.dispatch({ effects: CONCEPT_INDEX_CHANGED.of(undefined) });
 			}
